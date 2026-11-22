@@ -1192,13 +1192,13 @@ public class MainActivity extends Activity {
         TextView label = caption(it.title, 13, GREY);
         label.setGravity(Gravity.CENTER_HORIZONTAL);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(8);
+        lp.topMargin = dp(12); // clear of the focus ring (icon + 4dp gap + 3dp ring)
         box.addView(label, lp);
         if (captions != null) captions.add(label);
 
         box.setOnFocusChangeListener((v, has) -> {
             v.setForeground(has ? new FocusRing(icon) : null); // on the box, so it can sit outside the clipped icon
-            icon.animate().scaleX(has ? 1.1f : 1f).scaleY(has ? 1.1f : 1f).setDuration(150)
+            icon.animate().scaleX(has ? 1.03f : 1f).scaleY(has ? 1.03f : 1f).setDuration(150)
                     .setUpdateListener(a -> v.invalidate()).start();
             label.setTextColor(has ? Color.WHITE : GREY);
         });
