@@ -14,15 +14,17 @@ import java.util.regex.Pattern;
 
 /**
  * The remote's Netflix, YouTube and Prime Video buttons, from inside any app. TCL's Google TV firmware hands
- * them to launcherx (disabled by kit/home.txt), and the press is logged by system_server as a ContextImpl
- * warning naming TclPhoneWindowManager.startNetflix / startYouTube / startPrimeVideo. This reads that log
+ * them to launcherx (disabled by kit/home.txt). The press still shows in the log: on G03 (Android 11) as a
+ * ContextImpl warning naming TclPhoneWindowManager.startNetflix / startYouTube / startPrimeVideo, on G10
+ * (Android 12) as WindowManager's handleKeyBeforeQueueing line with the key code. This reads the log
  * (READ_LOGS, granted by setup.sh) and opens the app.
  *
  * It's an accessibility service only so Android keeps it running and binds it again after a reboot; it asks
  * for no key filtering, since any key-filtering service stops held volume from repeating on TCL firmware.
  */
 public class Keys extends AccessibilityService {
-    static final Pattern PRESS = Pattern.compile("TclPhoneWindowManager\\.start(Netflix|YouTube|PrimeVideo):");
+    static final Pattern PRESS = Pattern.compile("TclPhoneWindowManager\\.start(Netflix|YouTube|PrimeVideo):"
+            + "|handleKeyBeforeQueueing.*action=ACTION_DOWN, keyCode=(4062|4065|4099),.*repeatCount=0,");
     volatile Process logcat;
     volatile boolean running;
 
@@ -39,12 +41,12 @@ public class Keys extends AccessibilityService {
             try {
                 // -T from now: a restarted reader doesn't replay old presses.
                 String now = new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(new Date());
-                logcat = new ProcessBuilder("logcat", "-v", "brief", "-T", now, "-s", "ContextImpl:W")
+                logcat = new ProcessBuilder("logcat", "-v", "brief", "-T", now, "-s", "ContextImpl:W", "WindowManager:D")
                         .redirectErrorStream(true).start();
                 BufferedReader in = new BufferedReader(new InputStreamReader(logcat.getInputStream()));
                 for (String line; (line = in.readLine()) != null; ) {
                     Matcher m = PRESS.matcher(line);
-                    if (m.find()) open(m.group(1));
+                    if (m.find()) open(m.group(1) != null ? m.group(1) : m.group(2));
                 }
             } catch (Exception ignored) { }
             if (logcat != null) logcat.destroy();
@@ -53,8 +55,8 @@ public class Keys extends AccessibilityService {
     }
 
     void open(String button) {
-        String pkg = button.equals("Netflix") ? "com.netflix.ninja"
-                : button.equals("YouTube") ? "com.google.android.youtube.tv"
+        String pkg = button.equals("Netflix") || button.equals("4062") ? "com.netflix.ninja"
+                : button.equals("YouTube") || button.equals("4065") ? "com.google.android.youtube.tv"
                 : "com.amazon.amazonvideo.livingroom";
         Intent i = getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
         if (i == null) i = getPackageManager().getLaunchIntentForPackage(pkg);
