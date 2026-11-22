@@ -60,9 +60,11 @@ import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -88,7 +90,17 @@ public class MainActivity extends Activity {
     static final int PILL = 0x1DFFFFFF, PILL_SELECTED = 0x1AFFFFFF, FOCUS = 0xFFE4F3FF, CIRCLE = 0xFF262B2F;
     static final int PANEL = 0xFF121B21, TILE = 0xFF1C262C, TILE_FOCUS = 0xFFCCE8FF, CARD = 0xFF262B2F;
 
-    final ExecutorService io = Executors.newFixedThreadPool(3);
+    // Background priority: poster decodes, Plex and the TV-provider queries never outrun the UI thread.
+    final ExecutorService io = Executors.newFixedThreadPool(3, r -> new Thread(() -> {
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+        r.run();
+    }));
+    // Rendered app icons by package and version, so rebuilt rows and the grid don't redraw every icon.
+    final Map<String, Drawable.ConstantState> icons = new HashMap<>();
+    String homeKey, appsKey; // what the rows and the grid were last built from: unchanged, they're kept
+    volatile boolean imageMissing; // a poster failed (offline?): the next refresh rebuilds to retry it
+    List<Item> plexItems = new ArrayList<>();
+    long plexAt;
     final Handler ui = new Handler(Looper.getMainLooper());
     // ponytail: 12 MB of decoded posters, enough for three rows of 20 on a 1 GB TV
     final LruCache<String, Bitmap> images = new LruCache<String, Bitmap>(12 * 1024 * 1024) {
@@ -471,7 +483,12 @@ public class MainActivity extends Activity {
             if (forYouFeed.isEmpty()) forYouFeed = youtubeRow("Recommended"); // YouTube often leaves the first one empty
             List<Item> forYou = forYouFeed;
             List<Item> plexRecent = plexRow();
+            String key = rowsKey(apps, cw, plexRecent, forYou, subs);
             ui.post(() -> {
+                // Same rows as on screen: keep them, with their focus and scroll, instead of rebuilding.
+                if (key.equals(homeKey) && !imageMissing && homeRows.getChildCount() > 0) return;
+                homeKey = key;
+                imageMissing = false;
                 boolean rowsHadFocus = inside(getCurrentFocus(), homeRows);
                 activeSection = null;
                 homeRows.removeAllViews();
@@ -488,6 +505,19 @@ public class MainActivity extends Activity {
                 applyHomeSpacer(top, bottom, appsSection, rowsHadFocus);
             });
         });
+    }
+
+    @SafeVarargs
+    static String rowsKey(List<Item>... rows) {
+        StringBuilder k = new StringBuilder();
+        for (List<Item> row : rows) {
+            for (Item it : row) {
+                k.append(it.pkg).append('\t').append(it.title).append('\t').append(it.sub).append('\t').append(it.image)
+                        .append('\t').append(it.intentUri).append('\t').append(it.chip).append('\t').append(it.progress).append('\n');
+            }
+            k.append('\f');
+        }
+        return k.toString();
     }
 
     /** Sizes the top spacer once the Home content has really been laid out, then sets the first scroll.
@@ -678,7 +708,14 @@ public class MainActivity extends Activity {
         List<Item> out = new ArrayList<>();
         String app = launchIntent(Plex.PLEZY) != null ? Plex.PLEZY : Plex.PLEX_APP;
         if (launchIntent(app) == null) return out;
-        if (plex.linked()) return plex.recentlyAdded(getResources().getInteger(R.integer.row_limit));
+        if (plex.linked()) {
+            // ponytail: fetched at most every 10 minutes (it's a call per show), not on every return to Home
+            if (plexItems.isEmpty() || android.os.SystemClock.elapsedRealtime() - plexAt > 600_000L) {
+                plexItems = plex.recentlyAdded(getResources().getInteger(R.integer.row_limit));
+                plexAt = android.os.SystemClock.elapsedRealtime();
+            }
+            return plexItems;
+        }
         Item link = new Item();
         link.pkg = app;
         link.title = "Link your Plex server";
@@ -723,9 +760,26 @@ public class MainActivity extends Activity {
 
     // ---- apps grid ----
 
+    /** Lists the apps off the UI thread and rebuilds the grid only when an app came, went or updated. */
     void buildAppsGrid() {
-        List<Item> apps = allApps();
+        io.execute(() -> {
+            List<Item> apps = allApps();
+            StringBuilder k = new StringBuilder();
+            for (Item it : apps) k.append(it.pkg).append('\t').append(it.title).append('\t').append(updated(it.pkg)).append('\n');
+            String key = k.toString();
+            ui.post(() -> {
+                if (key.equals(appsKey)) return;
+                appsKey = key;
+                fillAppsGrid(apps);
+            });
+        });
+    }
+
+    void fillAppsGrid(List<Item> apps) {
         appsGrid.removeAllViews();
+        // The first column's focus ring reaches past the row's left edge, into the grid's 50dp padding.
+        appsGrid.setClipChildren(false);
+        appsGrid.setClipToPadding(false);
         TextView title = caption("Your apps", 15, GREY);
         title.setPadding(dp(8), dp(10), 0, dp(4));
         appsGrid.addView(title);
@@ -736,7 +790,7 @@ public class MainActivity extends Activity {
                 row = new LinearLayout(this);
                 row.setClipChildren(false);
                 row.setPadding(0, dp(8), 0, dp(4));
-        row.setClipToPadding(false); // a focused card grows into this padding; clipping here cut its top off
+                row.setClipToPadding(false); // a focused card grows into this padding; clipping here cut its top off
                 appsGrid.addView(row);
             }
             String pkg = apps.get(i).pkg;
@@ -1041,6 +1095,31 @@ public class MainActivity extends Activity {
         @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     }
 
+    /** A focused app icon's white ring, with a 4dp gap of background so it never touches a white icon. */
+    class FocusRing extends Drawable {
+        final View icon;
+        final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        FocusRing(View icon) {
+            this.icon = icon;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(3));
+            paint.setColor(Color.WHITE);
+        }
+
+        @Override public void draw(Canvas c) {
+            float cx = icon.getLeft() + icon.getWidth() / 2f, cy = icon.getTop() + icon.getHeight() / 2f;
+            // Tracks the icon's focus scale: its scaled radius, the gap, then half the stroke.
+            c.drawCircle(cx, cy, icon.getWidth() * icon.getScaleX() / 2f + dp(4) + dp(3) / 2f, paint);
+        }
+
+        @Override public void setAlpha(int a) { }
+
+        @Override public void setColorFilter(android.graphics.ColorFilter f) { }
+
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
     /** The Reorder tile at the end of Your apps, as on Google TV. */
     View reorderButton() {
         LinearLayout box = new LinearLayout(this);
@@ -1107,7 +1186,7 @@ public class MainActivity extends Activity {
         icon.setScaleType(ImageView.ScaleType.CENTER_CROP);
         icon.setBackground(oval(CIRCLE));
         icon.setClipToOutline(true);
-        icon.setImageDrawable(appIcon(it.pkg, dp(75)));
+        icon.setImageDrawable(cachedIcon(it.pkg, dp(75)));
         box.addView(icon, new LinearLayout.LayoutParams(dp(75), dp(75)));
 
         TextView label = caption(it.title, 13, GREY);
@@ -1118,8 +1197,9 @@ public class MainActivity extends Activity {
         if (captions != null) captions.add(label);
 
         box.setOnFocusChangeListener((v, has) -> {
-            icon.setForeground(has ? ring(true) : null);
-            icon.animate().scaleX(has ? 1.1f : 1f).scaleY(has ? 1.1f : 1f).setDuration(150).start();
+            v.setForeground(has ? new FocusRing(icon) : null); // on the box, so it can sit outside the clipped icon
+            icon.animate().scaleX(has ? 1.1f : 1f).scaleY(has ? 1.1f : 1f).setDuration(150)
+                    .setUpdateListener(a -> v.invalidate()).start();
             label.setTextColor(has ? Color.WHITE : GREY);
         });
         box.setOnClickListener(v -> launchPackage(it.pkg));
@@ -1315,6 +1395,25 @@ public class MainActivity extends Activity {
         }
     }
 
+    long updated(String pkg) {
+        try {
+            return pm.getPackageInfo(pkg, 0).lastUpdateTime;
+        } catch (PackageManager.NameNotFoundException e) {
+            return 0;
+        }
+    }
+
+    /** appIcon, drawn once per app version; each view gets its own copy of the drawable. */
+    Drawable cachedIcon(String pkg, int size) {
+        if (TextUtils.isEmpty(pkg)) return null;
+        String key = pkg + "@" + updated(pkg) + "@" + size;
+        Drawable.ConstantState s = icons.get(key);
+        if (s != null) return s.newDrawable(getResources());
+        Drawable d = appIcon(pkg, size);
+        if (d != null && d.getConstantState() != null) icons.put(key, d.getConstantState());
+        return d;
+    }
+
     String label(String pkg) {
         try {
             return pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
@@ -1366,10 +1465,11 @@ public class MainActivity extends Activity {
 
     // ---- background photos (a Google Photos shared album) ----
 
+    // ponytail: the album is read once, at launch (or from Refresh album); no retries, no polling for new photos.
+    // A failed first read leaves the plain background until the launcher restarts.
     void loadPhotos() {
         String album = getString(R.string.photos_album_url).trim();
         if (album.isEmpty()) return;
-        ui.removeCallbacks(photosRetry);
         io.execute(() -> {
             try {
                 // ponytail: reads the album's public page; no API lists a shared album's photos without sign-in
@@ -1378,7 +1478,7 @@ public class MainActivity extends Activity {
                 Set<String> urls = new LinkedHashSet<>();
                 while (m.find()) urls.add(m.group());
                 List<String> list = new ArrayList<>(urls);
-                if (list.isEmpty()) { retryPhotosSoon(); return; } // keep the photos we have
+                if (list.isEmpty()) return; // keep the photos we have
                 Collections.shuffle(list);
                 ui.post(() -> {
                     photoUrls = list;
@@ -1386,24 +1486,19 @@ public class MainActivity extends Activity {
                     nextPhoto(); // show one right away: the first load, or a manual refresh
                 });
             } catch (Exception ignored) {
-                retryPhotosSoon(); // offline or the page hiccuped: keep what's showing
+                // offline or the page hiccuped: keep what's showing
             }
         });
-    }
-
-    final Runnable photosRetry = this::loadPhotos;
-
-    /** With nothing on screen yet, a failed read is retried in a minute rather than waiting out the hour. */
-    void retryPhotosSoon() {
-        ui.post(() -> { if (photoUrls.isEmpty()) ui.postDelayed(photosRetry, 60_000L); });
     }
 
     void nextPhoto() {
         ui.removeCallbacks(photoTick);
         if (photoUrls.isEmpty()) return;
-        String url = photoUrls.get(photoIndex++ % photoUrls.size()) + "=w1920-h1080-c";
+        // Fetched at the screen's own size (often 1280x720 on these TVs), never larger.
+        int w = getResources().getDisplayMetrics().widthPixels, h = getResources().getDisplayMetrics().heightPixels;
+        String url = photoUrls.get(photoIndex++ % photoUrls.size()) + "=w" + w + "-h" + h + "-c";
         io.execute(() -> {
-            Bitmap b = decode(url, 1920);
+            Bitmap b = decode(url, w);
             ui.post(() -> {
                 if (b != null) {
                     ImageView in = currentPhoto == photoA ? photoB : photoA;
@@ -1411,7 +1506,9 @@ public class MainActivity extends Activity {
                     currentPhoto = in;
                     in.setImageBitmap(b);
                     in.animate().alpha(photoLevel()).setDuration(1500).start();
-                    if (out != null) out.animate().alpha(0f).setDuration(1500).start();
+                    // Faded out, the old photo lets go of its bitmap instead of sitting in memory, invisible.
+                    if (out != null) out.animate().alpha(0f).setDuration(1500)
+                            .withEndAction(() -> { if (out != currentPhoto) out.setImageDrawable(null); }).start();
                 }
                 if (resumed) ui.postDelayed(photoTick, photoDelay());
             });
@@ -1501,7 +1598,7 @@ public class MainActivity extends Activity {
         if (cached != null) { v.setImageBitmap(cached); return; }
         io.execute(() -> {
             Bitmap b = decode(uri, widthPx);
-            if (b == null) return;
+            if (b == null) { imageMissing = true; return; }
             images.put(uri, b);
             ui.post(() -> { if (uri.equals(v.getTag())) v.setImageBitmap(b); });
         });

@@ -46,6 +46,14 @@ step "Build and install the launcher"
 P --push launcher/app/build/outputs/apk/release/app-release.apk /data/local/tmp/gtvhome.apk
 P "pm install -r /data/local/tmp/gtvhome.apk; pm grant tv.cleanhome.gtv android.permission.READ_TV_LISTINGS; rm /data/local/tmp/gtvhome.apk"
 
+step "Remote app buttons (Netflix, YouTube, Prime Video) from inside any app"
+# Keys.java reads TCL's key-press log lines; TclAppBoot refuses to bind it without APP_AUTO_START.
+# Enabled a few seconds after the install, or Android drops the not-yet-registered service.
+P "pm grant tv.cleanhome.gtv android.permission.READ_LOGS; appops set tv.cleanhome.gtv APP_AUTO_START allow; appops write-settings"
+sleep 4
+K=tv.cleanhome.gtv/tv.cleanhome.gtv.Keys
+P "s=\$(settings get secure enabled_accessibility_services); case \$s in *$K*) ;; null|'') settings put secure enabled_accessibility_services $K;; *) settings put secure enabled_accessibility_services \$s:$K;; esac; settings put secure accessibility_enabled 1"
+
 step "Download, check and install Plezy"
 C=kit/.cache; mkdir -p $C
 [ -f $C/plezy.tar.gz ] || curl -fsSL -o $C/plezy.tar.gz "$PLEZY_URL"

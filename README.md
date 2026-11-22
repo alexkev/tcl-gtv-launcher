@@ -15,12 +15,15 @@ debloats the TV and installs it.
 
 - **Top bar:** Home / Live / Apps tabs, a screensaver button that starts Google's own screensaver, quick
   settings, the time and the weather.
-- **Background:** photos from a Google Photos shared album, refreshed every hour.
+- **Background:** photos from a Google Photos shared album, read once when the launcher starts.
 - **Your apps:** round icons you can add, remove and reorder (hold OK, or use Reorder, as on Google TV).
 - **Continue watching:** from Netflix, HBO Max, Disney+, Paramount+ and the other apps that publish to
   Android TV's Watch Next. YouTube doesn't publish there, so YouTube gets its own rows instead.
 - **Recently added on Plex:** movies and shows from your own server. Selecting one plays it in
   [Plezy](https://github.com/edde746/plezy), since the Plex app can't open a server item from a link.
+- **Remote app buttons:** Netflix, YouTube and Prime Video open their apps from anywhere, as they did with
+  Google TV's launcher. A small helper reads TCL's key-press log lines (it shows as "Remote app buttons" in
+  Accessibility) and never intercepts keys, so held volume still ramps. TCL Channel stays off with its app.
 - **Live:** goes straight to the antenna. **Apps:** every app, in a grid; hold OK to uninstall.
 
 The debloat list in `kit/debloat.txt` disables TCL's telemetry, promos and preloaded extras, plus a
@@ -71,7 +74,7 @@ The script:
 - **Your apps:** add your apps with `+`; hold OK on one to move or remove it.
 - **Weather:** found from your IP address. Set `weather_city` in `launcher/app/src/main/res/values/config.xml`
   to pick a city, then run the script again.
-- **Real remote:** check Home, Live, the screensaver and quick settings.
+- **Real remote:** check Home, Live, the screensaver, quick settings and the Netflix / YouTube / Prime Video buttons.
 - **Close ADB when done:** in Developer options, turn off USB and Network debugging and revoke USB
   debugging authorisations, then reboot the TV. Check with
   `cleanyourtv/tools/venv/bin/python cleanyourtv/tools/adb-closed.py <tv ip>`.
