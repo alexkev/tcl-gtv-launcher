@@ -25,6 +25,9 @@ import java.util.regex.Pattern;
 public class Keys extends AccessibilityService {
     static final Pattern PRESS = Pattern.compile("TclPhoneWindowManager\\.start(Netflix|YouTube|PrimeVideo):"
             + "|handleKeyBeforeQueueing.*action=ACTION_DOWN, keyCode=(4062|4065|4099),.*repeatCount=0,");
+    // The TV starting to turn off (power button, or Google Home's CEC standby). Going to sleep ends the
+    // screensaver, and the app under it comes back; Prime Video then turns the screen on again. Home first.
+    static final Pattern SLEEP = Pattern.compile("sendBroadcastVoiceStanby start|Going to sleep due to");
     volatile Process logcat;
     volatile boolean running;
 
@@ -41,12 +44,14 @@ public class Keys extends AccessibilityService {
             try {
                 // -T from now: a restarted reader doesn't replay old presses.
                 String now = new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(new Date());
-                logcat = new ProcessBuilder("logcat", "-v", "brief", "-T", now, "-s", "ContextImpl:W", "WindowManager:D")
+                logcat = new ProcessBuilder("logcat", "-v", "brief", "-T", now, "-s", "ContextImpl:W", "WindowManager:D",
+                        "TclPowerManagerService:D", "PowerManagerService:I")
                         .redirectErrorStream(true).start();
                 BufferedReader in = new BufferedReader(new InputStreamReader(logcat.getInputStream()));
                 for (String line; (line = in.readLine()) != null; ) {
                     Matcher m = PRESS.matcher(line);
                     if (m.find()) open(m.group(1) != null ? m.group(1) : m.group(2));
+                    else if (SLEEP.matcher(line).find()) home();
                 }
             } catch (Exception ignored) { }
             if (logcat != null) logcat.destroy();
@@ -63,6 +68,13 @@ public class Keys extends AccessibilityService {
         if (i == null) return;
         try {
             startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Exception ignored) { }
+    }
+
+    void home() {
+        try {
+            startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } catch (Exception ignored) { }
     }
 
