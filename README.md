@@ -81,6 +81,25 @@ The script:
 
 To update the launcher later, run the script again: it's safe to repeat, and keeps the first backup.
 
+### Choosing screensaver albums
+
+Google's screensaver (Ambient mode → Google Photos → Select albums) needs the two apps `kit/home.txt`
+disables: the picker reads your account from Google TV's launcher, and loads its content through
+setupwraith. With them off, Select albums does nothing or shows "Unable to load content".
+
+1. Reboot the TV if it's been on for weeks: the picker and Google TV's launcher need the free memory.
+2. Turn them on (Home goes to Google TV's launcher meanwhile):
+   ```
+   TV_HOST=<tv ip> cleanyourtv/tools/venv/bin/python cleanyourtv/tools/tv.py "pm enable com.google.android.apps.tv.launcherx; pm enable com.google.android.tungsten.setupwraith"
+   ```
+3. Wait a minute, then pick the albums on the TV, confirming your Google password if asked. Go past any
+   Google TV welcome screen with Back.
+4. Turn them off and make the launcher Home again:
+   ```
+   TV_HOST=<tv ip> cleanyourtv/tools/venv/bin/python cleanyourtv/tools/tv.py "pm disable-user --user 0 com.google.android.apps.tv.launcherx; pm disable-user --user 0 com.google.android.tungsten.setupwraith; cmd package set-home-activity --user 0 tv.cleanhome.gtv/.MainActivity; input keyevent KEYCODE_HOME"
+   ```
+   Keep setupwraith on if `dumpsys wifi | grep cname` names it: it then owns the Wi-Fi network.
+
 ## Undo
 
 ```
